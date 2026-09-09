@@ -60,3 +60,16 @@ jobs:
         run: |
           echo "Pushed:"
           echo "${{ steps.meta.outputs.tags }}"
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy on sapper
+        run: |
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > deploy_key
+          chmod 600 deploy_key
+          ssh -i deploy_key -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes \
+            "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" "auctioneer"
+          rm -f deploy_key
