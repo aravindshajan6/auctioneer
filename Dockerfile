@@ -15,7 +15,7 @@
 
 FROM node:20-alpine AS base
 WORKDIR /app
-RUN apk add --no-cache libc6-compat
+RUN apk upgrade --no-cache && apk add --no-cache libc6-compat
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # --- All dependencies, for the build only ----------------------------------
@@ -35,7 +35,14 @@ COPY package.json package-lock.json ./
 # a mismatched binary; `--omit=peer` skips the nested esbuild's platform
 # binary so that same check resolves the hoisted 0.25.12. The advisory it
 # carries (GHSA-67mh-4wv8-2f99) is against esbuild's dev server, never started here.
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+#
+# After install, drizzle-kit and its esbuild/@esbuild-kit tree are deleted: they
+# are unused at runtime (see above) and ship Go-built esbuild binaries with
+# known stdlib CVEs. The hoisted top-level esbuild is drizzle-kit's too; tsx
+# keeps its own nested, current copy in node_modules/tsx/node_modules.
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
+ && rm -rf node_modules/drizzle-kit node_modules/@esbuild-kit \
+    node_modules/esbuild node_modules/@esbuild node_modules/.bin/esbuild
 
 # --- Build ------------------------------------------------------------------
 FROM base AS build
@@ -56,6 +63,11 @@ FROM base AS runner
 ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0
+
+# The Node 20 image bundles npm 10, whose vendored tar/cross-spawn/minimatch/
+# glob/etc. carry unfixed-in-10.x advisories. `npm start` is the CMD, so npm
+# stays; it is upgraded to 11.x (supports Node >=20.17) instead of removed.
+RUN npm install -g npm@11 --no-audit --no-fund && npm cache clean --force
 
 RUN addgroup -g 1001 -S nodejs && adduser -S -u 1001 -G nodejs auctioneer
 
