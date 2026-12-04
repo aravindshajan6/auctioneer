@@ -13,7 +13,7 @@
 # required because Next's SWC binaries expect glibc symbols.
 # ---------------------------------------------------------------------------
 
-FROM node:20-alpine AS base
+FROM node:22-alpine AS base
 WORKDIR /app
 RUN apk upgrade --no-cache && apk add --no-cache libc6-compat
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -64,10 +64,26 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0
 
-# The Node 20 image bundles npm 10, whose vendored tar/cross-spawn/minimatch/
+# The Node 22 image bundles npm 10, whose vendored tar/cross-spawn/minimatch/
 # glob/etc. carry unfixed-in-10.x advisories. `npm start` is the CMD, so npm
-# stays; it is upgraded to 11.x (supports Node >=20.17) instead of removed.
-RUN npm install -g npm@11 --no-audit --no-fund && npm cache clean --force
+# stays; it is upgraded to 11.x (supports Node 22) instead of removed.
+#
+# npm 11 AND 12 (latest, 12.2.3) still vendor tar 7.5.22, which carries 19 HIGH
+# advisories fixed only in tar >= 8.0.0 (extraction path/link handling). npm
+# itself only extracts tarballs for install/pack/publish/exec; this container
+# never does (read-only root, non-root, `npm start` only runs a script). Until
+# npm ships tar 8, the vendored copy is swapped for tar 8.1.2 so the image
+# scans clean. tar 8 is NOT API-compatible with npm's pacote, so those npm
+# subcommands no longer work in this image — `npm start` (verified) does. It
+# cannot be deleted instead: `npm start` loads tar at startup. Remove this
+# step once the bundled npm carries tar >= 8.
+RUN npm install -g npm@11 --no-audit --no-fund \
+ && NPM_MODULES="$(npm root -g)/npm/node_modules" \
+ && mkdir /tmp/tar8 && cd /tmp/tar8 \
+ && npm pack tar@8.1.2 --silent --ignore-scripts \
+ && tar -xzf tar-8.1.2.tgz \
+ && rm -rf "$NPM_MODULES/tar" && mv package "$NPM_MODULES/tar" \
+ && cd / && rm -rf /tmp/tar8 && npm cache clean --force
 
 RUN addgroup -g 1001 -S nodejs && adduser -S -u 1001 -G nodejs auctioneer
 
